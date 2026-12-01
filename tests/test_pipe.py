@@ -176,7 +176,7 @@ class TestChips(unittest.TestCase):
     def test_an_english_heading_the_model_wrote_still_makes_the_chips(self):
         # BRCM-MCP #874 (159 12-01): asked in English, the model wrote "Follow-up questions:" and no chips came.
         for head in ("Follow-up questions:", "**Follow-up questions:**", "Follow up questions", "### Follow-up questions",
-                     "Suggested questions:", "You can also ask:"):
+                     "Suggested questions:", "You can also ask:", "Suggested follow-ups:", "**Suggested follow-ups:**", "Follow-ups:"):
             with self.subTest(head=head):
                 a = "Results: 4 hosts.\n\n" + head + "\n- esx10 상세 정보\n- 물리 토폴로지 보여줘"
                 self.assertEqual(P.follow_up_chips(a), ["esx10 상세 정보", "물리 토폴로지 보여줘"])

@@ -808,7 +808,7 @@ class Pipe:
     # English (BRCM-MCP #874, 159 12-01): asked in English, the model translated the heading to "Follow-up questions:"
     # although the instructions say to keep it, and the chips stayed in the answer as a plain list.
     _HEAD = re.compile(r"^\s*(?:#+\s*)?\**\s*(?:(이어서\s*물어볼\s*만한\s*것|관련)\s*\**\s*[:：]?|(이어서[^|:：'\"]{0,30})\s*\**\s*[:：]"
-                       r"|((?i:follow[- ]?up(?:\s+questions?)?|suggested\s+(?:follow[- ]?up\s+)?questions?|you\s+(?:can|could|may)\s+also\s+ask))\s*\**\s*[:：]?)\s*\**\s*$")
+                       r"|((?i:(?:suggested\s+)?follow[- ]?ups?(?:\s+questions?)?|suggested\s+questions?|you\s+(?:can|could|may)\s+also\s+ask))\s*\**\s*[:：]?)\s*\**\s*$")
     _ITEM = re.compile(r"^(?:[-*•]|\d+[.)])\s+(.*)$")
     # The model's own offer list under another heading ("추가로 확인이 필요한 사항이 있다면 말씀해
     # 주세요:") with each item a quoted question and a gloss: '"다음 변화점 보여줘" (남은 변화점 확인)'

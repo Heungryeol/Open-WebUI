@@ -805,7 +805,10 @@ class Pipe:
     # Heading variants seen from models: bold, "###", no colon, full-width colon.
     # The server's heading, and the model's rewordings of it ("이어서 다음과 같이 질문하실 수 있습니다:",
     # "이어서 물어볼 수 있는 질문:", 159 11-02 03:55): anything that starts with 이어서 and ends with a colon.
-    _HEAD = re.compile(r"^\s*(?:#+\s*)?\**\s*(?:(이어서\s*물어볼\s*만한\s*것|관련)\s*\**\s*[:：]?|(이어서[^|:：'\"]{0,30})\s*\**\s*[:：])\s*\**\s*$")
+    # English (BRCM-MCP #874, 159 12-01): asked in English, the model translated the heading to "Follow-up questions:"
+    # although the instructions say to keep it, and the chips stayed in the answer as a plain list.
+    _HEAD = re.compile(r"^\s*(?:#+\s*)?\**\s*(?:(이어서\s*물어볼\s*만한\s*것|관련)\s*\**\s*[:：]?|(이어서[^|:：'\"]{0,30})\s*\**\s*[:：]"
+                       r"|((?i:suggested\s+follow[- ]?ups?|follow[- ]?up\s+questions?|suggested\s+questions?|you\s+(?:can|could|may)\s+also\s+ask))\s*\**\s*[:：]?)\s*\**\s*$")
     _ITEM = re.compile(r"^(?:[-*•]|\d+[.)])\s+(.*)$")
     # The model's own offer list under another heading ("추가로 확인이 필요한 사항이 있다면 말씀해
     # 주세요:") with each item a quoted question and a gloss: '"다음 변화점 보여줘" (남은 변화점 확인)'
@@ -905,7 +908,9 @@ class Pipe:
             h = cls._HEAD.match(line)
             if not h:
                 continue
-            key = "next" if (h.group(1) or h.group(2) or "").startswith("이어서") else "related"
+            # An English heading is the model's translation of 이어서 물어볼 만한 것 (#876 review P2-1). The
+            # server's own Korean list still wins when both are there: only its sentences route (#64, review P3-A).
+            key = "next_en" if h.group(3) else "next" if (h.group(1) or h.group(2) or "").startswith("이어서") else "related"
             got = []
             for j in range(i + 1, len(lines)):
                 raw = lines[j]
@@ -924,8 +929,9 @@ class Pipe:
                 # A KB title with its Broadcom link is a reference, not a question to send back.
                 if q and "://" not in q and q not in got:
                     got.append(q)
-            lists.setdefault(key, got)
-        chips = lists.get("next") or []
+            if got or key not in lists:     # an empty list (links only) must not keep a later one out
+                lists[key] = lists.get(key) or got
+        chips = lists.get("next") or lists.get("next_en") or []
         # The model sometimes put the offers under "관련:" instead (159 10-23, 1022-final
         # instructions), with the "이어서" list empty or gone; take them from there then.
         if not chips:
@@ -999,7 +1005,7 @@ class Pipe:
             bare = line.rstrip("\r")
             if self.state == "text":
                 h = self.head_re.match(bare)
-                if h and (h.group(1) or h.group(2) or "").startswith("이어서"):
+                if h and (h.group(3) or (h.group(1) or h.group(2) or "").startswith("이어서")):
                     self.state, self.held = "list", ""
                     return ""
                 if self.offer_head_re is not None and self.offer_head_re.match(bare):

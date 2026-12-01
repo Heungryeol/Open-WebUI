@@ -183,6 +183,15 @@ class TestChips(unittest.TestCase):
         # #876 review P2-1: a "관련:" list (KB links, filtered out) before the English heading must not take its place.
         a = "답.\n\n관련:\n- KB 12345 (https://knowledge.broadcom.com/x)\n\nFollow-up questions:\n- Show esx01 alerts\n"
         self.assertEqual(P.follow_up_chips(a), ["Show esx01 alerts"])
+        # Review P3-A: the server's Korean list wins over the model's English one, whichever comes first,
+        # and a links-only list under either heading does not keep the other out.
+        ko = "이어서 물어볼 만한 것:\n- 나머지 보여줘\n- 데이터스토어 목록 보여줘\n"
+        en = "Follow-up questions:\n- Show esx01 alerts\n"
+        self.assertEqual(P.follow_up_chips("답.\n\n" + en + "\n" + ko), ["나머지 보여줘", "데이터스토어 목록 보여줘"])
+        self.assertEqual(P.follow_up_chips("답.\n\n" + ko + "\n" + en), ["나머지 보여줘", "데이터스토어 목록 보여줘"])
+        self.assertEqual(P.follow_up_chips("답.\n\nFollow-up questions:\n- KB 1 (https://x/y)\n\n" + ko),
+                         ["나머지 보여줘", "데이터스토어 목록 보여줘"])
+        self.assertEqual(P.follow_up_chips("답.\n\n이어서 물어볼 만한 것:\n- KB 1 (https://x/y)\n\n" + en), ["Show esx01 alerts"])
         # P3-1: a bare "Follow-up" is an action heading in an English answer, not the chip heading.
         a = "답.\n\n### Follow-up\n- Restart hostd on esx01\n\nFollow-up questions:\n- Show esx01 alerts\n"
         self.assertEqual(P.follow_up_chips(a), ["Show esx01 alerts"])

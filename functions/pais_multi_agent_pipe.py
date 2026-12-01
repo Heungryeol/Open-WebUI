@@ -908,8 +908,9 @@ class Pipe:
             h = cls._HEAD.match(line)
             if not h:
                 continue
-            # An English heading is the model's translation of 이어서 물어볼 만한 것 (#876 review P2-1).
-            key = "next" if h.group(3) or (h.group(1) or h.group(2) or "").startswith("이어서") else "related"
+            # An English heading is the model's translation of 이어서 물어볼 만한 것 (#876 review P2-1). The
+            # server's own Korean list still wins when both are there: only its sentences route (#64, review P3-A).
+            key = "next_en" if h.group(3) else "next" if (h.group(1) or h.group(2) or "").startswith("이어서") else "related"
             got = []
             for j in range(i + 1, len(lines)):
                 raw = lines[j]
@@ -928,8 +929,9 @@ class Pipe:
                 # A KB title with its Broadcom link is a reference, not a question to send back.
                 if q and "://" not in q and q not in got:
                     got.append(q)
-            lists.setdefault(key, got)
-        chips = lists.get("next") or []
+            if got or key not in lists:     # an empty list (links only) must not keep a later one out
+                lists[key] = lists.get(key) or got
+        chips = lists.get("next") or lists.get("next_en") or []
         # The model sometimes put the offers under "관련:" instead (159 10-23, 1022-final
         # instructions), with the "이어서" list empty or gone; take them from there then.
         if not chips:

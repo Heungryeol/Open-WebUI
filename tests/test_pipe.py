@@ -172,6 +172,16 @@ class TestChips(unittest.TestCase):
 
     def test_no_list_no_chips_and_links_are_not_chips(self):
         self.assertEqual(P.follow_up_chips("| a |\n|---|\n| 1 |"), [])
+
+    def test_an_english_heading_the_model_wrote_still_makes_the_chips(self):
+        # BRCM-MCP #874 (159 12-01): asked in English, the model wrote "Follow-up questions:" and no chips came.
+        for head in ("Follow-up questions:", "**Follow-up questions:**", "Follow up questions", "### Follow-up questions",
+                     "Suggested questions:", "You can also ask:"):
+            with self.subTest(head=head):
+                a = "Results: 4 hosts.\n\n" + head + "\n- esx10 상세 정보\n- 물리 토폴로지 보여줘"
+                self.assertEqual(P.follow_up_chips(a), ["esx10 상세 정보", "물리 토폴로지 보여줘"])
+        # An English sentence that only mentions follow-up is not a heading.
+        self.assertEqual(P.follow_up_chips("Please follow up with the vendor.\n- a"), [])
         self.assertEqual(P.follow_up_chips("관련:\n- X (https://knowledge.broadcom.com/x)\n- KB 1 요약해줘"),
                          ["KB 1 요약해줘"])
 

@@ -805,7 +805,10 @@ class Pipe:
     # Heading variants seen from models: bold, "###", no colon, full-width colon.
     # The server's heading, and the model's rewordings of it ("이어서 다음과 같이 질문하실 수 있습니다:",
     # "이어서 물어볼 수 있는 질문:", 159 11-02 03:55): anything that starts with 이어서 and ends with a colon.
-    _HEAD = re.compile(r"^\s*(?:#+\s*)?\**\s*(?:(이어서\s*물어볼\s*만한\s*것|관련)\s*\**\s*[:：]?|(이어서[^|:：'\"]{0,30})\s*\**\s*[:：])\s*\**\s*$")
+    # English (BRCM-MCP #874, 159 12-01): asked in English, the model translated the heading to "Follow-up questions:"
+    # although the instructions say to keep it, and the chips stayed in the answer as a plain list.
+    _HEAD = re.compile(r"^\s*(?:#+\s*)?\**\s*(?:(이어서\s*물어볼\s*만한\s*것|관련)\s*\**\s*[:：]?|(이어서[^|:：'\"]{0,30})\s*\**\s*[:：]"
+                       r"|((?i:follow[- ]?up(?:\s+questions?)?|suggested\s+(?:follow[- ]?up\s+)?questions?|you\s+(?:can|could|may)\s+also\s+ask))\s*\**\s*[:：]?)\s*\**\s*$")
     _ITEM = re.compile(r"^(?:[-*•]|\d+[.)])\s+(.*)$")
     # The model's own offer list under another heading ("추가로 확인이 필요한 사항이 있다면 말씀해
     # 주세요:") with each item a quoted question and a gloss: '"다음 변화점 보여줘" (남은 변화점 확인)'

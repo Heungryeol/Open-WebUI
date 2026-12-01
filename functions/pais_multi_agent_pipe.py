@@ -808,7 +808,7 @@ class Pipe:
     # English (BRCM-MCP #874, 159 12-01): asked in English, the model translated the heading to "Follow-up questions:"
     # although the instructions say to keep it, and the chips stayed in the answer as a plain list.
     _HEAD = re.compile(r"^\s*(?:#+\s*)?\**\s*(?:(이어서\s*물어볼\s*만한\s*것|관련)\s*\**\s*[:：]?|(이어서[^|:：'\"]{0,30})\s*\**\s*[:：]"
-                       r"|((?i:(?:suggested\s+)?follow[- ]?ups?(?:\s+questions?)?|suggested\s+questions?|you\s+(?:can|could|may)\s+also\s+ask))\s*\**\s*[:：]?)\s*\**\s*$")
+                       r"|((?i:suggested\s+follow[- ]?ups?|follow[- ]?up\s+questions?|suggested\s+questions?|you\s+(?:can|could|may)\s+also\s+ask))\s*\**\s*[:：]?)\s*\**\s*$")
     _ITEM = re.compile(r"^(?:[-*•]|\d+[.)])\s+(.*)$")
     # The model's own offer list under another heading ("추가로 확인이 필요한 사항이 있다면 말씀해
     # 주세요:") with each item a quoted question and a gloss: '"다음 변화점 보여줘" (남은 변화점 확인)'
@@ -908,7 +908,8 @@ class Pipe:
             h = cls._HEAD.match(line)
             if not h:
                 continue
-            key = "next" if (h.group(1) or h.group(2) or "").startswith("이어서") else "related"
+            # An English heading is the model's translation of 이어서 물어볼 만한 것 (#876 review P2-1).
+            key = "next" if h.group(3) or (h.group(1) or h.group(2) or "").startswith("이어서") else "related"
             got = []
             for j in range(i + 1, len(lines)):
                 raw = lines[j]
@@ -1002,7 +1003,7 @@ class Pipe:
             bare = line.rstrip("\r")
             if self.state == "text":
                 h = self.head_re.match(bare)
-                if h and (h.group(1) or h.group(2) or "").startswith("이어서"):
+                if h and (h.group(3) or (h.group(1) or h.group(2) or "").startswith("이어서")):
                     self.state, self.held = "list", ""
                     return ""
                 if self.offer_head_re is not None and self.offer_head_re.match(bare):

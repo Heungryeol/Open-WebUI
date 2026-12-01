@@ -176,10 +176,16 @@ class TestChips(unittest.TestCase):
     def test_an_english_heading_the_model_wrote_still_makes_the_chips(self):
         # BRCM-MCP #874 (159 12-01): asked in English, the model wrote "Follow-up questions:" and no chips came.
         for head in ("Follow-up questions:", "**Follow-up questions:**", "Follow up questions", "### Follow-up questions",
-                     "Suggested questions:", "You can also ask:", "Suggested follow-ups:", "**Suggested follow-ups:**", "Follow-ups:"):
+                     "Suggested questions:", "You can also ask:", "Suggested follow-ups:", "**Suggested follow-ups:**"):
             with self.subTest(head=head):
                 a = "Results: 4 hosts.\n\n" + head + "\n- esx10 상세 정보\n- 물리 토폴로지 보여줘"
                 self.assertEqual(P.follow_up_chips(a), ["esx10 상세 정보", "물리 토폴로지 보여줘"])
+        # #876 review P2-1: a "관련:" list (KB links, filtered out) before the English heading must not take its place.
+        a = "답.\n\n관련:\n- KB 12345 (https://knowledge.broadcom.com/x)\n\nFollow-up questions:\n- Show esx01 alerts\n"
+        self.assertEqual(P.follow_up_chips(a), ["Show esx01 alerts"])
+        # P3-1: a bare "Follow-up" is an action heading in an English answer, not the chip heading.
+        a = "답.\n\n### Follow-up\n- Restart hostd on esx01\n\nFollow-up questions:\n- Show esx01 alerts\n"
+        self.assertEqual(P.follow_up_chips(a), ["Show esx01 alerts"])
         # An English sentence that only mentions follow-up is not a heading.
         self.assertEqual(P.follow_up_chips("Please follow up with the vendor.\n- a"), [])
         self.assertEqual(P.follow_up_chips("관련:\n- X (https://knowledge.broadcom.com/x)\n- KB 1 요약해줘"),
@@ -205,6 +211,15 @@ class TestChips(unittest.TestCase):
              "* `kr-mgmt-cl01 왜 문제야?` (네트워크 이슈 원인 분석)\n* `나머지 보여줘`\n")
         self.assertEqual(P.follow_up_chips(b), ["sc-nfs01-ds 왜 문제야? (스토리지 이슈 원인 분석)", "kr-mgmt-cl01 왜 문제야? (네트워크 이슈 원인 분석)",
                                                 "나머지 보여줘"])
+
+    def test_an_english_chip_list_is_hidden_from_the_body_like_the_korean_one(self):
+        # #876 review P2-2: the chips came, but the list stayed in the answer as well.
+        p = P()
+        for head in ("Follow-up questions:", "Suggested follow-ups:", "**Suggested questions:**", "You can also ask:"):
+            with self.subTest(head=head):
+                shown = p.strip_next_list("All hosts are connected.\n\n" + head + "\n- esx10 상세 정보\n- 물리 토폴로지 보여줘\n", "c20")
+                self.assertNotIn("esx10 상세 정보", shown)
+                self.assertIn("All hosts are connected.", shown)
 
     def test_the_models_own_offer_list_is_hidden_from_the_body_and_the_chip_comes_back_bare(self):
         # 11-02 12:57: the list under "다음 단계로 무엇을 도와드릴까요?" showed in the answer AND as chips,

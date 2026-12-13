@@ -483,6 +483,28 @@ class Pipe:
     # A typed question number, either case: "Q4 ...", "q1. ...".
     _QLABEL = r"^\s*[Qq]\d+[.):]?\s*"
     # "나머지 보여줘" and its variants; a sentence with more in it is a new question.
+    # A sentence that is a document reference and nothing else (#1041), by its whole shape -- an allow-list. The first
+    # rule here took any sentence holding "p.<n>" or "KB <n>" unless a listed word said it leaned on the chat, and the
+    # words not on that list ("위 VM 들 중에 KB 318825 영향 받는 거 있어?", "KB 318825 말고 다른 방법 없어?", "KB 440685 관련 알림
+    # 떠 있어?") lost their history and were told to open the KB (#1046 QA, 31 of 138 sentences). What is not one of
+    # these shapes is shaped as before.
+    #   the products' page chip      "<title> (p.4254) 보여줘", "show <title> (p.4254)" -- one digit too: notes are "(p.1)".
+    #                                The title in Latin letters, as the manuals' are: a Korean one may be a sentence
+    #                                ("앞 답이랑 비교해서 Configure Hosts (p.1234) 보여줘") and is taken only as an offered chip.
+    #   a page by its citation       "VCF 9.1 문서 p.4241 요약해줘", "p. 529 보여줘", with a section's English heading
+    #   a KB by its number           "KB 440685 요약해줘", "KB 440685 Cause 보여줘", "kb440685 나머지 보여줘", "summarize KB 440685"
+    _DOC_SECTION = r"(?:\s+[A-Za-z][A-Za-z /]{0,40}?)?"
+    _DOC_ASK = r"\s*(?:나머지\s*)?(?:요약|(?:요약해|보여|알려)\s*(?:줘|주세요))"
+    _DOC_ONLY = (
+        r"(?:[^\u3131-\u318E\uAC00-\uD7A3]+\(p\.\d+\)\s*보여\s*줘|show\s+[^\u3131-\u318E\uAC00-\uD7A3]+\(p\.\d+\)"
+        r"|(?:[\w.]+(?:\s+[\w.]+){0,3}\s+문서\s+)?p\.\s?\d{2,}" + _DOC_SECTION + _DOC_ASK +
+        r"|kb\s*#?\s*\d{5,}" + _DOC_SECTION + _DOC_ASK +
+        r"|(?:show|summarize)\s+kb\s*#?\s*\d{5,}" + _DOC_SECTION + r")\s*[.!?]?"
+    )
+    # A chip this pipe offered that names a page or a KB is one too, whatever its shape (the chips are remembered).
+    _DOC_NAMED = r"\(p\.\d+\)|(?<![\w.-])p\.\s?\d{2,}(?!\d)|(?<![a-z0-9])kb\s*#?\s*\d{5,}(?!\d)"
+    # An answer out of the documents: its first line is the citation ("VCF 9.1 문서 p.4241 · …", "KB 434080 · …").
+    _DOC_ANSWER = r"\bKB\s*\d{5,}|문서\s+p\.\s?\d+|knowledge\.broadcom\.com|근거\s*일치도"
     _PAGING = (
         r"(?:나머지|다음|더|계속|이어서)\s*(?:도|를|은|는)?\s*(?:페이지|거|것)?\s*(?:도|를)?\s*"
         r"(?:보여\s*줘|보여\s*주세요|보여\s*줄래|알려\s*줘|알려\s*주세요|줘|주세요|보기|해\s*줘)?[.!?]?"
@@ -609,6 +631,39 @@ class Pipe:
                 out[key] = fallback[key]
         return out
 
+    def _offered(self, bare: str) -> bool:
+        """Whether the sentence is, word for word, a chip this pipe offered to some chat (HIDE_NEXT_LIST keeps them)."""
+        return any(bare.strip() == self._chip_text(found.group(1))
+                   for items in self._next_lists.values() for found in map(self._ITEM.match, items) if found)
+
+    # The product by its name, not by its subjects: "NSX", "NSX-T", "NSX에서" -- not inside a name ("nsx-edge-vm01").
+    _NSX_NAMED = r"(?<![A-Za-z0-9_-])NSX(?:-T)?(?![A-Za-z0-9_-])"
+
+    def _doc_call(self, earlier: list) -> str:
+        """Whom the call line of a document reference names (#1041). A chip is pressed under the answer that offered
+        it, so the tool is that answer's: NSX's when the citation line of the answer, or the question it answered, names
+        NSX -- walking back over chips, as the second chip of "원인 -> 해결" follows the first chip. The citation line and
+        not the text: a VCF page names NSX Manager among the services it starts, and the whole text sent the issue's own
+        chip to nsx_query. Four rounds of telling the product by the subjects of the question (BGP, T0, 엣지, 세그먼트 ...)
+        were wrong both ways -- "bgp-test-vm 디스크 통합 방법" is vCenter's, "TEP 터널 다운 원인" NSX's (#1046 QA) -- so no
+        list of subjects here. An NSX document whose question and title both leave the product out goes to vcenter_query,
+        which says it does not hold it; that is the gateway's to mend, which knows the product that answered last.
+        With no document answer just before, both tools are named and the model picks from the sentence, as it did."""
+        import re
+
+        answers = [i for i, m in enumerate(earlier) if m.get("role") == "assistant"]
+        if not answers or not re.search(self._DOC_ANSWER, self._text_of(earlier[answers[-1]].get("content"))):
+            return "vcenter_query(NSX 문서면 nsx_query)"
+        for i in reversed(answers):
+            text = self._text_of(earlier[i].get("content")).strip()
+            asked = next((self._text_of(m.get("content")) for m in reversed(earlier[:i]) if m.get("role") == "user"), "")
+            asked = re.sub(self._QLABEL, "", asked).strip()
+            if re.search(self._NSX_NAMED, (text.splitlines() or [""])[0] + "\n" + asked, re.I):
+                return "nsx_query"
+            if not re.fullmatch(self._DOC_ONLY, asked, re.I):
+                break
+        return "vcenter_query"
+
     def _shape_history(self, messages: list) -> list:
         """Trim what earlier turns the agent sees, so it calls a tool for every
         new question instead of rewriting an earlier KB answer from memory."""
@@ -682,6 +737,22 @@ class Pipe:
             current = {"role": "user", "content": cur_text}
         plain = current
         is_paging = bool(re.fullmatch(self._PAGING, bare, re.I))
+        # A document page or a KB named by its number and nothing else ("Start VCF Management Services (p.4254) 보여줘",
+        # "VCF 9.1 문서 p.4241 요약해줘", "KB 440685 Cause 보여줘") -- most often a chip pressed under a document answer --
+        # was answered in the same chat with no tool call and a start-up order the document does not hold (159 12-11,
+        # run 48784198813 rows 21·22, #1041; main too). The page is the server's to open: the turn goes alone with a line
+        # to call once with the sentence as it is, as "나머지 보여줘" does. No valve, for the reason given below.
+        # Not a turn with an attachment: the turn is rebuilt as text and a screenshot would be lost.
+        attached = isinstance(current.get("content"), list) and any(
+            isinstance(p, dict) and p.get("type") not in (None, "text") for p in current.get("content"))
+        doc_only = bool(re.fullmatch(self._DOC_ONLY, bare.strip(), re.I)
+                        or (re.search(self._DOC_NAMED, bare, re.I) and self._offered(bare)))
+        if doc_only and not is_paging and not attached:
+            # The answer just before, of the whole history: MAX_HISTORY_TURNS may be 0.
+            tool = self._doc_call(turns[:last_user])
+            hint = (f"문서 쪽·KB 를 가리킨 질문: {tool} 를 request 에 이 문장 그대로 넣어 한 번 호출하고 그 결과만 옮김 -- "
+                    "쪽·KB 의 내용·절차는 결과에 있는 것만, 앞 답이나 기억으로 쓰지 않음(앞 답은 이 대화에 없음)")
+            return system + [{"role": "user", "content": f"{cur_text}\n({hint})"}]
         if is_paging:
             prev_tool = None
             for m in reversed(shaped):

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bastion step 2: a restorable snapshot of what runs today, taken BEFORE the upgrade.
 #
-# The database is SQLite inside the PVC (/app/backend/data/webui.db). 0.11 -> 0.13 run alembic
+# The database is SQLite inside the PVC (/app/backend/data/webui.db). 0.11 -> 0.14 run alembic
 # migrations on it at first start and alembic has no safe way back, so the ONLY rollback is this
 # file. The copy is taken with SQLite's online backup API (consistent while the pod serves users),
 # not `cp` of a file that is being written.

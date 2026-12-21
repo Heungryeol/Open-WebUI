@@ -12,10 +12,12 @@ export OWUI_POD="${OWUI_POD:-${OWUI_STS}-0}"               # single replica
 export OWUI_URL="${OWUI_URL:-https://openwebui.rangers.lab}"
 
 # --- versions -----------------------------------------------------------------------------------
-# Chart 18.0.0 carries appVersion 0.13.0; no chart release carries 0.13.3 yet (helm-charts repo,
-# 2026-11-09), so the image tag is pinned explicitly. 15.2.0 -> 18.0.0 changes no values key.
-export OWUI_CHART_VERSION="${OWUI_CHART_VERSION:-18.0.0}"
-export OWUI_TAG="${OWUI_TAG:-v0.13.3}"
+# Chart 19.3.0 carries appVersion 0.14.3 (2026-12-21). The image tag is still pinned explicitly so a
+# re-pushed tag never changes what runs. 15.2.0 -> 18.0.0 only adds two keys (pipelines.resources,
+# route.timeouts, 11-09) and 18.0.0 -> 19.3.0 changes none (default values.yaml key sets compared, 12-21),
+# so the site's values file carries over as it is.
+export OWUI_CHART_VERSION="${OWUI_CHART_VERSION:-19.3.0}"
+export OWUI_TAG="${OWUI_TAG:-v0.14.3}"
 export OWUI_PREV_TAG="${OWUI_PREV_TAG:-main}"              # what 159 runs today (0.10.2 under tag "main")
 
 # --- harbor --------------------------------------------------------------------------------------

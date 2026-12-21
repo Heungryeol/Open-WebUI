@@ -2,7 +2,7 @@
 # Bastion step 6 (only on failure): back to the pre-upgrade release AND the pre-upgrade database.
 #   OWUI_BACKUP=/root/open-webui/backup/<stamp> ./06-rollback.sh [helm revision]
 #
-# `helm rollback` alone is NOT enough: the 0.13 pod has already migrated webui.db, and the
+# `helm rollback` alone is NOT enough: the 0.13+/0.14 pod has already migrated webui.db, and the
 # 0.10.2 code cannot open a database whose alembic_version it has never heard of. So the order is
 #   1. scale the StatefulSet to 0 (nothing may write the PVC)
 #   2. put the backed-up webui.db on the PVC with a throw-away helper pod

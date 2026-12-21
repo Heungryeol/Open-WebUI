@@ -45,11 +45,11 @@ def run(values, *args):
 class TestMakeValues(unittest.TestCase):
     def test_tag_is_pinned_and_site_values_survive(self):
         after, log = run(LAB)
-        self.assertEqual(after["image"]["tag"], "v0.13.3")
+        self.assertEqual(after["image"]["tag"], "v0.14.3")
         self.assertEqual(after["image"]["repository"], LAB["image"]["repository"])
         self.assertEqual(after["sso"], LAB["sso"])
         self.assertEqual(after["ingress"], LAB["ingress"])
-        self.assertIn("image.tag: 'main' -> 'v0.13.3'", log)
+        self.assertIn("image.tag: 'main' -> 'v0.14.3'", log)
 
     def test_ca_mount_is_kept_and_css_mount_added_once(self):
         after, _ = run(LAB)
@@ -83,15 +83,15 @@ class TestMakeValues(unittest.TestCase):
         self.assertEqual(after["extraEnvVars"]["WEBUI_URL"], "https://openwebui.rangers.lab")
 
     def test_secret_key_option_and_no_css(self):
-        after, log = run(LAB, "--secret-key-secret", "open-webui-secret-key", "--css-configmap", "", "--tag", "v0.13.4")
-        self.assertEqual(after["image"]["tag"], "v0.13.4")
+        after, log = run(LAB, "--secret-key-secret", "open-webui-secret-key", "--css-configmap", "", "--tag", "v0.14.4")
+        self.assertEqual(after["image"]["tag"], "v0.14.4")
         self.assertEqual([v["name"] for v in after["volumes"]], ["authentik-ca"])
         sk = [e for e in after["extraEnvVars"] if e["name"] == "WEBUI_SECRET_KEY"]
         self.assertEqual(sk[0]["valueFrom"]["secretKeyRef"], {"name": "open-webui-secret-key", "key": "WEBUI_SECRET_KEY"})
 
     def test_empty_values_still_produce_a_usable_file(self):
         after, _ = run({})
-        self.assertEqual(after["image"], {"tag": "v0.13.3", "pullPolicy": "IfNotPresent"})
+        self.assertEqual(after["image"], {"tag": "v0.14.3", "pullPolicy": "IfNotPresent"})
         self.assertEqual(after["volumes"][0]["configMap"]["name"], "brcm-custom-css")
 
 

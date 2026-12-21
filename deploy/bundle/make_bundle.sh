@@ -2,7 +2,7 @@
 # Run on an INTERNET-connected machine. Collects everything the air-gapped bastion needs to move
 # Open WebUI to $OWUI_TAG and writes one tarball plus a SHA256SUMS file.
 #
-#   ./make_bundle.sh                       # open-webui v0.13.3 + chart 18.0.0 + this repo's files
+#   ./make_bundle.sh                       # open-webui v0.14.3 + chart 19.3.0 + this repo's files
 #   WITH_PIPELINES=1 ./make_bundle.sh      # also a fresh pipelines:main tar (independent of Open WebUI)
 #
 # Needs: imgpkg, helm (>=3.8), sha256sum, git, tar. Output: ./out/owui-<tag>-bundle.tar.gz
@@ -11,8 +11,8 @@
 # (ch.19 p.430), so the bastion-side push is the same command the operators already know.
 set -euo pipefail
 
-OWUI_TAG="${OWUI_TAG:-v0.13.3}"
-OWUI_CHART_VERSION="${OWUI_CHART_VERSION:-18.0.0}"
+OWUI_TAG="${OWUI_TAG:-v0.14.3}"
+OWUI_CHART_VERSION="${OWUI_CHART_VERSION:-19.3.0}"
 PIPELINES_TAG="${PIPELINES_TAG:-main}"
 HELM_REPO="${HELM_REPO:-https://helm.openwebui.com}"
 OUT="${OUT:-$(pwd)/out}"

@@ -6,6 +6,16 @@ PR 번호는 이 저장소의 것이고, `BRCM-MCP #N` 은 원인이 된 BRCM-MC
 
 ---
 
+## 2026-12-21 — 배포 패키지 목표를 Open WebUI 0.14.3 으로, 빌트인 계정 새 설치 절차 (#13)
+
+- `deploy/` 의 기본 목표를 **0.13.3(차트 18.0.0) → 0.14.3(차트 19.3.0)** 으로 바꿨다(`00-env.sh`, `make_bundle.sh`, `03-make-values.py` 기본 태그, 시험).
+- 근거를 다시 확인: 차트 18.0.0 ↔ 19.3.0 기본 values 키 차이 0개, 0.14.3 소스 태그의 `functions.py`(`__task__`·`__task_body__`)·
+  `constants.py`(`follow_up_generation`)·`src/app.html`(`/static/custom.css`)·`config.py`(`OAUTH_*`) 네 군데가 0.13.3 과 같음.
+- `deploy/README.md` E절 — OIDC 없이 빌트인 계정만 쓰는 새 설치(12-21 rangers.lab `chat.rangers.lab` 에서 한 그대로): 네임스페이스의
+  Pod Security 완화, TLS·세션 키 Secret, values, 첫 관리자·가입 막기, 파이프 API 토큰 모드.
+- 0.14 화면 변경(설정 메뉴 위치, 입력창 옆 모델 선택)과 새 VKS 클러스터의 `restricted` 기본값을 "주의" 에 적었다.
+- **아직 안 한 것:** 0.10.2 → 0.14.3 제자리 업그레이드(A~C절)는 실장비에서 돌리지 않았다 — 159 에서 먼저.
+
 ## 2026-12-21 — 파이프 v0.2.0: PAIS 3.0 built-in 인증(API 토큰) 지원 (#12)
 
 **새 기능**
@@ -29,7 +39,7 @@ PR 번호는 이 저장소의 것이고, `BRCM-MCP #N` 은 원인이 된 BRCM-MC
 
 - `deploy/` 추가: Harbor 푸시(01) → 백업(02) → values 생성(03) → 업그레이드(04) → 검증(05) → 롤백(06), 번들 스크립트.
 - 차트 18.0.0 + 이미지 `v0.13.3` 태그 고정, `custom.css` 를 ConfigMap subPath 마운트로, `OFFLINE_MODE=true`.
-- 2026-11-09 에 작성되어 열려 있던 PR 을 정리하며 병합했다. 이후 rangers.lab 의 새 설치는 0.14.3(차트 19.3.0)으로 따로 진행했다(위 #12).
+- 2026-11-09 에 작성되어 열려 있던 PR 을 정리하며 병합했다. 같은 날 목표를 0.14.3 으로 올렸다(위 #13).
 
 ## 2026-12-13 — 문서·KB 를 가리킨 질문은 단독 턴 (#11)
 

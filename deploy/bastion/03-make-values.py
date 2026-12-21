@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bastion step 3: write the values file for the upgrade from the values that run today.
 
-    python3 03-make-values.py $OWUI_BACKUP/values-before.json -o /root/open-webui/owui-values-v0.13.3.json
+    python3 03-make-values.py $OWUI_BACKUP/values-before.json -o /root/open-webui/owui-values-v0.14.3.json
     python3 03-make-values.py ... --secret-key-secret open-webui-secret-key   # optional, see README
 
 Input is `helm get values <release> -o json` (02-backup.sh writes it): the exact values the running
@@ -56,7 +56,7 @@ def main() -> int:
     ap.add_argument("values_before", help="helm get values -o json 의 파일")
     ap.add_argument("-o", "--out", required=True, help="만들 values 파일(.json)")
     ap.add_argument("--repo", default=None, help="image.repository 를 바꿀 때만 (기본: 그대로)")
-    ap.add_argument("--tag", default="v0.13.3", help="image.tag (기본 v0.13.3)")
+    ap.add_argument("--tag", default="v0.14.3", help="image.tag (기본 v0.14.3)")
     ap.add_argument("--css-configmap", default=CSS_VOLUME, help="custom.css 를 담은 ConfigMap 이름 ('' 이면 마운트 안 함)")
     ap.add_argument("--env", action="append", default=[], metavar="NAME=VALUE",
                     help="extraEnvVars 에 더할 변수 (여러 번). 기본: " + ", ".join(f"{k}={v}" for k, v in DEFAULT_ENV.items()))

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Bastion step 4: the upgrade itself.
-#   OWUI_BACKUP=/root/open-webui/backup/<stamp> ./04-upgrade.sh /root/open-webui/owui-values-v0.13.3.json
+#   OWUI_BACKUP=/root/open-webui/backup/<stamp> ./04-upgrade.sh /root/open-webui/owui-values-v0.14.3.json
 #
 # Order matters: ConfigMap first (the new pod mounts it), then `helm upgrade --wait`. The first
 # start of the new image runs the DB migrations before it answers /health, so --wait is also the
-# migration wait. One replica -> no rolling-update problem (0.13.0 forbids mixed versions).
+# migration wait. One replica -> no rolling-update problem (0.13.0 and later forbid mixed versions).
 set -euo pipefail
 . "$(dirname "$0")/00-env.sh"
 need kubectl; need helm

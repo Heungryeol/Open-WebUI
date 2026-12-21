@@ -13,7 +13,7 @@ Open WebUI 에 올려 쓰는 Function 코드 보관소 — 와 그것을 **air-g
 ## functions/pais_multi_agent_pipe.py
 
 PAIS(VMware Private AI Services) 의 Agent 들을 Open WebUI 모델로 노출하는 Pipe.
-Authentik OAuth2 password grant 로 토큰을 받는다.
+Authentik OAuth2 password grant 로 토큰을 받거나, PAIS 3.0 built-in 환경에서는 PAIS API 토큰을 그대로 쓴다(`AUTH_MODE`).
 
 ### 적용
 
@@ -23,6 +23,27 @@ Authentik OAuth2 password grant 로 토큰을 받는다.
 2. **Valves 에서 `Oidc Client Id` 와 `Oidc Password` 를 넣는다.** 이 저장소는 공개라 두 값을 코드에 두지 않는다.
    코드를 바꿔 저장하면 Valves 가 빈 기본값으로 돌아갈 수 있다(2026-10-22, Valve 를 더한 판에서 실제로 비워짐 →
    `invalid_client`). **코드를 바꾼 뒤에는 항상 Valves 의 Client Id·Password 를 다시 확인한다.**
+
+### PAIS 3.0 built-in 인증 — API 토큰 모드 (2026-12-21, v0.2.0)
+
+PAIS 3.0 을 OIDC 없이 built-in(staticCredentials) 계정으로 세운 환경에는 Authentik 이 없다. 그때는 PAIS 에
+로컬 계정으로 로그인해 API 토큰을 발급받고, 파이프가 그 토큰을 그대로 `Authorization: Bearer` 로 보낸다.
+
+| Valve | 기본 | 뜻 |
+|---|---|---|
+| `AUTH_MODE` | `authentik` | `authentik` = 지금까지처럼 Authentik password grant / `api_token` = 아래 토큰을 그대로 사용 (`token`·`api_key` 도 같은 뜻, 대소문자·앞뒤 공백 무시) |
+| `PAIS_API_TOKEN` | (빈 값) | `api_token` 모드의 PAIS API 토큰. 저장소에 두지 않고 Valves 에만 넣는다 |
+
+- 기본값이 `authentik` 이라 기존 설치는 코드를 바꿔도 동작이 같다.
+- `api_token` 모드에서는 `AUTHENTIK_TOKEN_URL`·`OIDC_*` 를 읽지 않는다(비워 둔다).
+- 토큰 모드에서 PAIS 가 401 을 주면 재발급을 시도하지 않고 바로 오류를 보인다 — 정적 토큰이 회수·만료된 것이므로 PAIS 에서 새로 발급해 Valves 에 넣는다.
+- 토큰이 비어 있으면 모델 목록에 `PAIS API 토큰 실패: AUTH_MODE=api_token 인데 PAIS_API_TOKEN 이 비어 있습니다.` 가 뜬다.
+
+새 Open WebUI 에 API 로 한 번에 올리는 예(관리자 로그인 세션으로 호출 — Open WebUI 의 API Keys 설정을 켜지 않아도 된다,
+비밀번호·토큰은 `read -rs` 로 받는다): `/api/v1/auths/signin` → `/api/v1/functions/create`(있으면 `/id/<id>/update`)
+→ `/api/v1/functions/id/<id>/valves/update`(`AUTH_MODE=api_token`, `PAIS_API_TOKEN`, `PAIS_API_BASE_URL`, `VERIFY_SSL`)
+→ 꺼져 있으면 `/api/v1/functions/id/<id>/toggle`. Valves 저장은 전체를 덮으므로 바꿔 쓰던 다른 Valve 가 있으면 같이 넣는다.
+2026-12-21 rangers.lab 의 Open WebUI 0.14.3(차트 19.3.0, 빌트인 계정 전용, `chat.rangers.lab`)에 이 방법으로 올려 PAIS 에이전트 5개 목록·응답을 확인했다.
 
 ### 대화 이력 다듬기 (2026-10-22 추가)
 

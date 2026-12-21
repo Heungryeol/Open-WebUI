@@ -2,11 +2,13 @@
 title: PAIS Multi-Agent Pipe (Authentik OAuth2 Password Grant)
 author: open-webui / merged by AI Assistant
 author_url: https://github.com/open-webui
-version: 0.1.0
+version: 0.2.0
 description: >
     VMware Private AI Services(PAIS)의 여러 Agent를 Open WebUI 모델 목록에
     동적으로 노출하고(1번 코드 방식), Authentik의 OAuth2 password grant로
     발급받은 토큰을 캐싱/자동 갱신하여 인증한다(2번 코드 방식).
+    PAIS 3.0 built-in 인증(Authentik 없음)에서는 Valves 의 AUTH_MODE=api_token 으로
+    PAIS 에서 발급한 API 토큰을 그대로 쓴다(0.2.0).
     client_id 와 password 는 저장소에 두지 않는다 -- Open WebUI 의 Valves 에서
     한 번 넣으면 DB 에 저장되어 코드를 바꿔도 유지된다.
 requirements: httpx
@@ -32,6 +34,18 @@ class Pipe:
         VERIFY_SSL: bool = Field(
             default=False,
             description="PAIS 및 Authentik 토큰 엔드포인트 SSL 검증 여부. 사내 CA 신뢰 전까지 False 권장.",
+        )
+
+        # --- 인증 방식 ---
+        # PAIS 3.0 built-in(staticCredentials) 환경에는 Authentik 이 없다. 그때는 PAIS 로컬 계정으로
+        # 발급한 API 토큰을 그대로 Bearer 로 쓴다. 기본값은 기존 동작(authentik) 그대로다.
+        AUTH_MODE: str = Field(
+            default="authentik",
+            description="authentik = Authentik password grant(기존), api_token = PAIS 에서 발급한 API 토큰을 그대로 사용.",
+        )
+        PAIS_API_TOKEN: str = Field(
+            default="",
+            description="AUTH_MODE=api_token 일 때 쓰는 PAIS API 토큰. 코드에 두지 말고 Valves 에만 넣는다.",
         )
 
         # --- Authentik OAuth2 Password Grant 설정 ---
@@ -286,6 +300,12 @@ class Pipe:
 
     def _get_access_token(self, force_refresh: bool = False) -> str:
         """캐시된 토큰을 반환하고, 없거나 만료 임박/강제 갱신 시 새로 발급한다."""
+        if self._uses_api_token():
+            # A static PAIS token cannot be refreshed here; a 401 means it was revoked or expired in PAIS.
+            token = (self.valves.PAIS_API_TOKEN or "").strip()
+            if not token:
+                raise RuntimeError("AUTH_MODE=api_token 인데 PAIS_API_TOKEN 이 비어 있습니다.")
+            return token
         with self._token_lock:
             now = time.time()
             margin = self.valves.TOKEN_REFRESH_MARGIN_SECONDS
@@ -296,6 +316,9 @@ class Pipe:
             ):
                 return self._fetch_token()
             return self._access_token
+
+    def _uses_api_token(self) -> bool:
+        return (self.valves.AUTH_MODE or "").strip().lower() in ("api_token", "token", "apikey", "api_key")
 
     def _auth_headers(self, token: Optional[str] = None) -> dict:
         token = token or self._get_access_token()
@@ -319,7 +342,8 @@ class Pipe:
             headers = self._auth_headers()
         except Exception as e:
             logger.error(f"토큰 발급 중 오류: {e}")
-            return [{"id": "error", "name": f"Authentik 토큰 발급 실패: {str(e)}"}]
+            where = "PAIS API 토큰" if self._uses_api_token() else "Authentik 토큰 발급"
+            return [{"id": "error", "name": f"{where} 실패: {str(e)}"}]
 
         try:
             client = self._get_http_client()
@@ -335,7 +359,7 @@ class Pipe:
             return [
                 {
                     "id": "error",
-                    "name": "PAIS에서 모델 목록을 가져오지 못했습니다. OAuth 클라이언트/API Base URL을 확인하세요.",
+                    "name": "PAIS에서 모델 목록을 가져오지 못했습니다. OAuth 클라이언트(또는 PAIS API 토큰)/API Base URL을 확인하세요.",
                 }
             ]
         except httpx.TimeoutException as e:
@@ -1235,7 +1259,8 @@ class Pipe:
             token = self._get_access_token()
         except Exception as e:
             logger.error(f"토큰 발급 중 오류: {e}")
-            return f"Error: Authentik 토큰 발급 실패: {str(e)}"
+            where = "PAIS API 토큰" if self._uses_api_token() else "Authentik 토큰 발급"
+            return f"Error: {where} 실패: {str(e)}"
 
         base_url = self.get_base_url()
         url = f"{base_url}/agents/{target_assistant['id']}/chat/completions"
@@ -1271,7 +1296,7 @@ class Pipe:
             response = do_request(token)
 
             # 토큰이 만료/거부된 경우 한 번 강제 갱신 후 재시도 (커넥션은 그대로 재사용)
-            if response.status_code == 401:
+            if response.status_code == 401 and not self._uses_api_token():
                 response.close()
                 token = self._get_access_token(force_refresh=True)
                 response = do_request(token)

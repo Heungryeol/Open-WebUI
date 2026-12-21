@@ -549,3 +549,37 @@ class TestPagingGoesAlone(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestApiTokenAuth(unittest.TestCase):
+    """PAIS 3.0 built-in (staticCredentials) has no Authentik: the pipe sends the PAIS API token as it is."""
+
+    def pipe(self, mode="api_token", token="tok-1"):
+        p = P()
+        p.valves.AUTH_MODE = mode
+        p.valves.PAIS_API_TOKEN = token
+        p._fetch_token = lambda: self.fail("Authentik must not be called in api_token mode")
+        return p
+
+    def test_the_token_is_the_bearer(self):
+        self.assertEqual(self.pipe()._auth_headers()["Authorization"], "Bearer tok-1")
+
+    def test_surrounding_spaces_from_a_paste_are_dropped(self):
+        self.assertEqual(self.pipe(token="  tok-1 \n")._get_access_token(), "tok-1")
+
+    def test_a_forced_refresh_still_returns_the_same_token(self):
+        # A static token cannot be renewed here; the 401 retry is skipped in this mode.
+        self.assertEqual(self.pipe()._get_access_token(force_refresh=True), "tok-1")
+
+    def test_an_empty_token_is_a_clear_error_not_an_empty_bearer(self):
+        with self.assertRaisesRegex(RuntimeError, "PAIS_API_TOKEN"):
+            self.pipe(token="")._get_access_token()
+
+    def test_the_mode_name_is_read_loosely(self):
+        for m in ("api_token", "API_TOKEN", " token ", "api_key"):
+            self.assertTrue(self.pipe(mode=m)._uses_api_token(), m)
+
+    def test_the_default_stays_authentik(self):
+        p = P()
+        self.assertEqual(p.valves.AUTH_MODE, "authentik")
+        self.assertFalse(p._uses_api_token())

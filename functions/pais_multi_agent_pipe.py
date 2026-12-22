@@ -2,15 +2,17 @@
 title: PAIS Multi-Agent Pipe (Authentik OAuth2 Password Grant)
 author: open-webui / merged by AI Assistant
 author_url: https://github.com/open-webui
-version: 0.2.0
+version: 0.2.1
 description: >
     VMware Private AI Services(PAIS)의 여러 Agent를 Open WebUI 모델 목록에
     동적으로 노출하고(1번 코드 방식), Authentik의 OAuth2 password grant로
     발급받은 토큰을 캐싱/자동 갱신하여 인증한다(2번 코드 방식).
     PAIS 3.0 built-in 인증(Authentik 없음)에서는 Valves 의 AUTH_MODE=api_token 으로
     PAIS 에서 발급한 API 토큰을 그대로 쓴다(0.2.0).
-    client_id 와 password 는 저장소에 두지 않는다 -- Open WebUI 의 Valves 에서
-    한 번 넣으면 DB 에 저장되어 코드를 바꿔도 유지된다.
+    0.2.1: 오류 문구·로그에서 토큰·비밀번호를 가림, 줄바꿈 등이 섞인 토큰은 요청 전에 막음,
+    api_token 모드의 401 은 "토큰 만료·폐기" 로 말함, 모르는 AUTH_MODE 는 오류.
+    client_id 와 password 는 저장소에 두지 않는다 -- Open WebUI 의 Valves 에 넣는다.
+    코드를 바꿔 저장하면 Valves 가 빈 기본값으로 돌아갈 수 있으니 그때마다 다시 확인한다.
 requirements: httpx
 """
 
@@ -41,7 +43,7 @@ class Pipe:
         # 발급한 API 토큰을 그대로 Bearer 로 쓴다. 기본값은 기존 동작(authentik) 그대로다.
         AUTH_MODE: str = Field(
             default="authentik",
-            description="authentik = Authentik password grant(기존), api_token = PAIS 에서 발급한 API 토큰을 그대로 사용.",
+            description="authentik = Authentik password grant(기존, 비우면 이것), api_token = PAIS 에서 발급한 API 토큰을 그대로 사용. 다른 값은 오류.",
         )
         PAIS_API_TOKEN: str = Field(
             default="",
@@ -280,11 +282,13 @@ class Pipe:
         resp = client.post(self.valves.AUTHENTIK_TOKEN_URL, data=data)
 
         if resp.status_code != 200:
+            # An IdP may echo the submitted form back in its error body; the caller shows this text in the model list.
+            body = self._safe(resp.text[:500])
             logger.error(
-                f"Authentik 토큰 발급 실패. Status: {resp.status_code}, Body: {resp.text[:500]}"
+                f"Authentik 토큰 발급 실패. Status: {resp.status_code}, Body: {body}"
             )
             raise RuntimeError(
-                f"Authentik token request failed (HTTP {resp.status_code}): {resp.text[:500]}"
+                f"Authentik token request failed (HTTP {resp.status_code}): {body}"
             )
 
         payload = resp.json()
@@ -300,11 +304,18 @@ class Pipe:
 
     def _get_access_token(self, force_refresh: bool = False) -> str:
         """캐시된 토큰을 반환하고, 없거나 만료 임박/강제 갱신 시 새로 발급한다."""
-        if self._uses_api_token():
+        mode = self._auth_mode()
+        if mode is None:
+            raise RuntimeError(self._unknown_mode_text())
+        if mode == "api_token":
             # A static PAIS token cannot be refreshed here; a 401 means it was revoked or expired in PAIS.
             token = (self.valves.PAIS_API_TOKEN or "").strip()
             if not token:
                 raise RuntimeError("AUTH_MODE=api_token 인데 PAIS_API_TOKEN 이 비어 있습니다.")
+            # httpx rejects such a header and puts the whole "Bearer <token>" in its exception text, which
+            # the model list and the log then show (QA #1143 F4). Stop before the request, naming no character.
+            if not self._HEADER_SAFE.fullmatch(token):
+                raise RuntimeError("PAIS_API_TOKEN 에 허용되지 않는 문자가 있습니다(줄바꿈 등).")
             return token
         with self._token_lock:
             now = time.time()
@@ -317,8 +328,64 @@ class Pipe:
                 return self._fetch_token()
             return self._access_token
 
+    # Spellings an admin types for each mode. Anything else is an error, not Authentik: a typo such as
+    # "api-tokn" used to fall back to Authentik and fail on an unrelated grant error (QA #1143 F4).
+    # Empty stays Authentik so a Valves record saved by 0.1.x keeps working.
+    _AUTH_MODES = {
+        "": "authentik", "authentik": "authentik", "oidc": "authentik",
+        "api_token": "api_token", "api-token": "api_token", "apitoken": "api_token", "token": "api_token",
+        "apikey": "api_token", "api_key": "api_token", "api-key": "api_token",
+    }
+    # Printable ASCII and inner spaces only: a pasted newline, tab, zero-width space or other non-ASCII
+    # character cannot travel in an HTTP header.
+    _HEADER_SAFE = re.compile(r"[\x20-\x7e]+")
+    # "Bearer <value>" in any text we show or log; the value runs to a space or a quote, so the repr()
+    # form httpx prints ("b'Bearer abc\\ndef'") is hidden whole.
+    _CREDENTIAL = re.compile(r"(?i)\b(bearer)\s+[^\s'\",}]+")
+    API_TOKEN_REJECTED = (
+        "PAIS API 토큰이 만료되었거나 폐기되었습니다 — PAIS 에서 새 토큰을 발급해 "
+        "PAIS_API_TOKEN 을 바꾸세요(만료 기본 720h)."
+    )
+
+    def _auth_mode(self) -> Optional[str]:
+        """'authentik', 'api_token', or None for a value this pipe does not know."""
+        return self._AUTH_MODES.get((self.valves.AUTH_MODE or "").strip().lower())
+
     def _uses_api_token(self) -> bool:
-        return (self.valves.AUTH_MODE or "").strip().lower() in ("api_token", "token", "apikey", "api_key")
+        return self._auth_mode() == "api_token"
+
+    def _unknown_mode_text(self) -> str:
+        raw = (self.valves.AUTH_MODE or "").strip()
+        # A long value is most likely a token pasted into the wrong Valve; do not echo it.
+        shown = f"'{raw}'" if len(raw) <= 20 and self._HEADER_SAFE.fullmatch(raw) else "(20자 넘는 값 — 토큰을 잘못 넣지 않았는지 확인)"
+        return f"AUTH_MODE 값 {shown} 을 알 수 없습니다(authentik 또는 api_token)."
+
+    def _auth_failure_label(self) -> str:
+        mode = self._auth_mode()
+        if mode == "api_token":
+            return "PAIS API 토큰"
+        if mode is None:
+            return "인증 설정"
+        return "Authentik 토큰 발급"
+
+    def _safe(self, text) -> str:
+        """Text for the chat, the model list or the log, with every credential this pipe knows hidden.
+
+        One helper for every exception and error body: httpx quotes the Authorization header in its
+        messages, and a server may echo it or the password-grant form back in an error body."""
+        text = str(text)
+        secrets = [
+            self.valves.PAIS_API_TOKEN, (self.valves.PAIS_API_TOKEN or "").strip(),
+            self.valves.OIDC_PASSWORD, self.valves.OIDC_CLIENT_SECRET, self._access_token or "",
+        ]
+        # Longest first, so a stripped token does not leave the pasted spaces' neighbours behind.
+        for value in sorted({s for s in secrets if s}, key=len, reverse=True):
+            # Under 4 characters, hiding would blank ordinary words in every message.
+            if len(value) < 4:
+                continue
+            for form in (value, repr(value)[1:-1], repr(value.encode("utf-8", "replace"))[2:-1]):
+                text = text.replace(form, "***")
+        return self._CREDENTIAL.sub(lambda m: f"{m.group(1)} ***", text)
 
     def _auth_headers(self, token: Optional[str] = None) -> dict:
         token = token or self._get_access_token()
@@ -341,9 +408,8 @@ class Pipe:
         try:
             headers = self._auth_headers()
         except Exception as e:
-            logger.error(f"토큰 발급 중 오류: {e}")
-            where = "PAIS API 토큰" if self._uses_api_token() else "Authentik 토큰 발급"
-            return [{"id": "error", "name": f"{where} 실패: {str(e)}"}]
+            logger.error(f"토큰 발급 중 오류: {self._safe(e)}")
+            return [{"id": "error", "name": f"{self._auth_failure_label()} 실패: {self._safe(e)}"}]
 
         try:
             client = self._get_http_client()
@@ -354,20 +420,27 @@ class Pipe:
 
             logger.error(
                 f"Agent 목록 조회 실패. Status: {response.status_code}, "
-                f"Body: {response.text[:500]}"
+                f"Body: {self._safe(response.text[:500])}"
             )
+            if self._uses_api_token():
+                # The static token has no refresh: a 401 here is the token itself, and saying
+                # "check the URL" sent people looking in the wrong place (QA #1143 F2).
+                if response.status_code == 401:
+                    return [{"id": "error", "name": self.API_TOKEN_REJECTED}]
+                return [{"id": "error", "name": "PAIS에서 모델 목록을 가져오지 못했습니다. PAIS API 토큰/API Base URL을 확인하세요."}]
+            # Authentik mode keeps the 0.1.x wording byte for byte (QA #1143 F1).
             return [
                 {
                     "id": "error",
-                    "name": "PAIS에서 모델 목록을 가져오지 못했습니다. OAuth 클라이언트(또는 PAIS API 토큰)/API Base URL을 확인하세요.",
+                    "name": "PAIS에서 모델 목록을 가져오지 못했습니다. OAuth 클라이언트/API Base URL을 확인하세요.",
                 }
             ]
         except httpx.TimeoutException as e:
-            logger.error(f"Agent 목록 조회 타임아웃: {e}")
+            logger.error(f"Agent 목록 조회 타임아웃: {self._safe(e)}")
             return [{"id": "error", "name": "PAIS 모델 목록 조회 타임아웃"}]
         except Exception as e:
-            logger.error(f"Agent 목록 조회 오류: {e}")
-            return [{"id": "error", "name": f"모델 목록 조회 오류: {str(e)}"}]
+            logger.error(f"Agent 목록 조회 오류: {self._safe(e)}")
+            return [{"id": "error", "name": f"모델 목록 조회 오류: {self._safe(e)}"}]
 
     def get_assistant(self, assistant_id: str) -> Optional[dict]:
         for assistant in self.assistants:
@@ -1253,14 +1326,17 @@ class Pipe:
             target_assistant = self.get_assistant(target_id)
 
         if not target_assistant:
+            # Outside Authentik mode a list that failed is a token or AUTH_MODE problem the admin must fix;
+            # "Agent not found" hid it (QA #1143 F2). Authentik mode keeps its 0.1.x reply.
+            if self._auth_mode() != "authentik" and len(self.assistants) == 1 and self.assistants[0].get("id") == "error":
+                return f"Error: {self.assistants[0].get('name')}"
             return "Error: 요청한 Agent를 찾을 수 없습니다."
 
         try:
             token = self._get_access_token()
         except Exception as e:
-            logger.error(f"토큰 발급 중 오류: {e}")
-            where = "PAIS API 토큰" if self._uses_api_token() else "Authentik 토큰 발급"
-            return f"Error: {where} 실패: {str(e)}"
+            logger.error(f"토큰 발급 중 오류: {self._safe(e)}")
+            return f"Error: {self._auth_failure_label()} 실패: {self._safe(e)}"
 
         base_url = self.get_base_url()
         url = f"{base_url}/agents/{target_assistant['id']}/chat/completions"
@@ -1296,7 +1372,12 @@ class Pipe:
             response = do_request(token)
 
             # 토큰이 만료/거부된 경우 한 번 강제 갱신 후 재시도 (커넥션은 그대로 재사용)
-            if response.status_code == 401 and not self._uses_api_token():
+            if response.status_code == 401 and self._uses_api_token():
+                # No refresh exists for a PAIS API token, so a retry would only send the same rejected token.
+                response.close()
+                logger.warning("pais pipe: PAIS rejected the API token (401)")
+                return f"Error: {self.API_TOKEN_REJECTED}"
+            if response.status_code == 401:
                 response.close()
                 token = self._get_access_token(force_refresh=True)
                 response = do_request(token)
@@ -1309,7 +1390,7 @@ class Pipe:
                 response.close()
                 logger.warning(
                     f"pais pipe: PAIS 400 with forwarded params {forwarded} -- retrying without them. "
-                    f"body={body_text[:300]}"
+                    f"body={self._safe(body_text[:300])}"
                 )
                 for key in forwarded:
                     payload.pop(key, None)
@@ -1319,7 +1400,7 @@ class Pipe:
             if response.status_code != 200:
                 body_text = response.read().decode("utf-8", errors="ignore")
                 response.close()
-                return f"Error: PAIS 응답 오류 (Status {response.status_code}): {body_text[:1000]}"
+                return f"Error: PAIS 응답 오류 (Status {response.status_code}): {self._safe(body_text[:1000])}"
 
             hide = self._hiding(__metadata__)
             if payload["stream"]:
@@ -1341,13 +1422,13 @@ class Pipe:
         except httpx.TimeoutException as e:
             return (
                 f"Error: {self.valves.READ_TIMEOUT}초 후 요청이 시간 초과되었습니다. "
-                f"READ_TIMEOUT을 늘리거나 요청을 단순화해보세요. ({e})"
+                f"READ_TIMEOUT을 늘리거나 요청을 단순화해보세요. ({self._safe(e)})"
             )
         except httpx.ConnectError as e:
-            return f"Error: PAIS에 연결할 수 없습니다. PAIS_API_BASE_URL과 네트워크 상태를 확인하세요. ({e})"
+            return f"Error: PAIS에 연결할 수 없습니다. PAIS_API_BASE_URL과 네트워크 상태를 확인하세요. ({self._safe(e)})"
         except Exception as e:
-            logger.error(f"예상치 못한 오류: {e}")
-            return f"Error: 예상치 못한 오류가 발생했습니다: {str(e)}"
+            logger.error(f"예상치 못한 오류: {self._safe(e)}")
+            return f"Error: 예상치 못한 오류가 발생했습니다: {self._safe(e)}"
 
     @staticmethod
     def empty_answer(finish: Optional[str], thought: Optional[int] = None) -> str:
@@ -1419,8 +1500,8 @@ class Pipe:
                 yield self.empty_answer(finish, thought)
 
         except Exception as e:
-            logger.error(f"스트리밍 처리 중 오류: {e}")
-            yield f"\n\nError during streaming: {str(e)}"
+            logger.error(f"스트리밍 처리 중 오류: {self._safe(e)}")
+            yield f"\n\nError during streaming: {self._safe(e)}"
         finally:
             # A stream that broke off or was cancelled: forget the chat's earlier list,
             # or the chips of the answer before would show under this one.

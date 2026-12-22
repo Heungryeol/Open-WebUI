@@ -6,6 +6,16 @@ PR 번호는 이 저장소의 것이고, `BRCM-MCP #N` 은 원인이 된 BRCM-MC
 
 ---
 
+## 2026-12-22 — pipe v0.2.1: 토큰·비밀번호 가림, API 토큰 만료 안내, AUTH_MODE 허용 목록 (BRCM-MCP #1143)
+
+- 오류 문구·로그에서 `Bearer` 값과 파이프가 아는 비밀값(PAIS_API_TOKEN·OIDC_PASSWORD·OIDC_CLIENT_SECRET·캐시 토큰)을 가린다. 줄바꿈 등이 섞인 토큰은 요청 전에 "허용되지 않는 문자" 로 막는다(전에는 httpx 예외 문구에 토큰 전문이 실렸다).
+- `AUTH_MODE=api_token` 에서 401 은 "PAIS API 토큰이 만료되었거나 폐기되었습니다 — 새로 발급해 PAIS_API_TOKEN 을 바꾸세요" 로 말하고 다시 보내지 않는다.
+- `AUTH_MODE` 는 허용 목록(빈 값·authentik·oidc / api_token 과 별칭). 모르는 값은 오류다.
+- 기본(authentik) 모드의 동작·문구는 0.2.0 과 같다. BRCM-MCP `release/public` 사본(a1630f8)과는 랩 기본값·주석 몇 줄만 다르다.
+- 관리자 결정(BRCM-MCP #1142, 12-22): 랩은 Authentik OIDC 와 API 토큰 둘 다 유지, 고객사 구축은 OIDC 없는 방법을 기본 제안하고 Broadcom 권고는 OIDC 사용이라고 고지.
+
+---
+
 ## 2026-12-21 — 배포 패키지 목표를 Open WebUI 0.14.3 으로, 빌트인 계정 새 설치 절차 (#13)
 
 - `deploy/` 의 기본 목표를 **0.13.3(차트 18.0.0) → 0.14.3(차트 19.3.0)** 으로 바꿨다(`00-env.sh`, `make_bundle.sh`, `03-make-values.py` 기본 태그, 시험).

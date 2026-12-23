@@ -2,7 +2,7 @@
 title: PAIS Multi-Agent Pipe (Authentik OAuth2 Password Grant)
 author: open-webui / merged by AI Assistant
 author_url: https://github.com/open-webui
-version: 0.2.3
+version: 0.2.4
 description: >
     VMware Private AI Services(PAIS)의 여러 Agent를 Open WebUI 모델 목록에
     동적으로 노출하고(1번 코드 방식), Authentik의 OAuth2 password grant로
@@ -17,6 +17,9 @@ description: >
     앞 대화가 있으면 FORWARD_FALLBACK 의 max_tokens 를 그만큼 줄여 보냄(둘째 질문부터 빈 답이 나오던 것).
     0.2.3: 출처 줄("KB N · … /article/M")의 두 번호가 한두 자리 다르면 라벨을 링크(앞 답에 나온 번호)에 맞춤, 출력 한도에 잘린 답은
     끝에 그렇다고 적음, max_tokens 를 줄일 때 지금 질문의 길이도 셈.
+    0.2.4: 출처 줄의 라벨에서 자리가 빠지거나 더해진 것(KB 44065 → 440685)도 두 자리 이내면 맞춤, 지금 질문이 "KB N" 으로 말한 번호도 아는 번호로 셈.
+    도구가 MCP 서버에 연결하지 못해 답이 "All connection attempts failed" 뿐이면 값을 읽지 못했다는 문장으로 바꾸고, 짧은 답에 그 문구가
+    섞였으면 아래에 그 뜻을 한 줄 적음(#1184).
     client_id 와 password 는 저장소에 두지 않는다 -- Open WebUI 의 Valves 에 넣는다.
     코드를 바꿔 저장하면 Valves 가 빈 기본값으로 돌아갈 수 있으니 그때마다 다시 확인한다.
 requirements: httpx
@@ -710,7 +713,7 @@ class Pipe:
             return content
         if isinstance(content, list):
             return " ".join(
-                p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text"
+                p["text"] for p in content if isinstance(p, dict) and p.get("type") == "text" and isinstance(p.get("text"), str)
             )
         return ""
 
@@ -1346,10 +1349,13 @@ class Pipe:
     @classmethod
     def _kb_known(cls, messages: list) -> set:
         """The KB numbers this chat has been answered with, as "KB N" or a link: in the earlier answers, of the whole
-        history, not of what _shape_history leaves of it. Not in a question -- a number there may be a port or a typo."""
-        known = set()
-        for m in messages or []:
-            if not isinstance(m, dict) or m.get("role") not in ("assistant", "tool"):
+        history, not of what _shape_history leaves of it. And those the question now asked names the same way: the first
+        answer to "KB 440685 보여줘" has no earlier one to go by (159, 12-23). Not a bare number, which may be a port, nor
+        an earlier question's, which may be a typo the answer has since put right."""
+        known, messages = set(), [m for m in messages or [] if isinstance(m, dict)]
+        asked = next((m for m in reversed(messages) if m.get("role") == "user"), None)
+        for m in messages:
+            if m.get("role") not in ("assistant", "tool") and m is not asked:
                 continue
             text = cls._text_of(m.get("content")) or (cls._output_text(m.get("output")) if m.get("output") else "")
             known.update(a or b for a, b in cls._KB_SAID.findall(text))
@@ -1359,26 +1365,38 @@ class Pipe:
         """Mends the number of a citation line the model miscopied: "KB 440658 · Resolution (이어서) · https://…/article/440685"
         for the tool's 440685, four times of four on 159 (#1157). Only the label, never the link: "KB 440685 · vSAN … /article/
         326000" is a new document under the last one's label, and the link is what the reader opens. And only where it is a
-        slip of the pen: the link is a number of an earlier answer, the label is not, and they are the same but for two digits.
+        slip of the pen: the link is a number of an earlier answer or of this question, the label is not, and at most two digits
+        were changed, left out, added or swapped with the next ("KB 44065" for 440685, 159 12-23).
 
         A line is held only while it may still be a citation -- to its end when it begins with "KB <number>", a character
         or two otherwise."""
 
         _START = re.compile(r"[\s>*_#•\-\[(]*(?:(?:출처|Source)\**\s*[:：]\s*[*_\[]*)?KB\s*\d", re.I)
         _MAY_START = re.compile(r"[\s>*_#•\-\[(]*(?:(?:출(?:처)?|S(?:o(?:u(?:r(?:ce?)?)?)?)?)?|(?:출처|Source)\**\s*[:：]?\s*[*_\[]*)(?:K(?:B\s*)?)?", re.I)
-        _LINE = re.compile(r"([^\n]*?\bKB\s*)(\d{5,7})(?!\d)([^\n]*?·[^\n]*?/article/)(\d{5,7})(?!\d)([^\n]*)", re.I)
+        # The label may be two digits shorter or longer than an article's number; the link is the number itself. The "·" stands right
+        # behind the label, as the tools write it: "KB 44065 은 다른 문서입니다 · …" says something of KB 44065.
+        _LINE = re.compile(r"([^\n]*?\bKB\s*)(\d{3,9})(?!\d)([\s*_)\]]*·[^\n]*?/article/)(\d{5,7})(?!\d)([^\n]*)", re.I)
+        # A sentence about two documents ("KB 440658 · 폐기됨, 대신 …/article/440685 참고"): the label is what it says it is.
+        _TWO = re.compile(r"대신|폐기|대체|참고")
         HOLD = 400
 
         def __init__(self, known: set):
             self.known, self.held, self.passing = known, "", False
 
+        @staticmethod
+        def _one_slip(n: str) -> set:
+            """`n` and what one slip makes of it: a digit left out, added or changed, or two neighbours swapped."""
+            cuts = [(n[:i], n[i:]) for i in range(len(n) + 1)]
+            return ({n} | {a + b[1:] for a, b in cuts if b} | {a + b[1] + b[0] + b[2:] for a, b in cuts if len(b) > 1}
+                    | {a + d + b[k:] for a, b in cuts for d in "0123456789" for k in (0, 1)})
+
         def _mend(self, line: str) -> str:
             m = self._LINE.fullmatch(line)
-            if not m or not self._START.match(line) or re.search(r"\bKB\s*\d{5,}|/article/", m.group(3)[:-9] + m.group(5), re.I):
+            if not m or not self._START.match(line) or self._TWO.search(line) or re.search(r"\bKB\s*\d{5,}|/article/", m.group(3)[:-9] + m.group(5), re.I):
                 return line
             said, linked = m.group(2), m.group(4)
-            if (said == linked or linked not in self.known or said in self.known or len(said) != len(linked)
-                    or sum(a != b for a, b in zip(said, linked)) > 2):
+            if (said == linked or linked not in self.known or said in self.known
+                    or not self._one_slip(said) & self._one_slip(linked)):       # two slips apart at most: they meet half way
                 return line
             logger.warning(f"pais pipe: citation line said KB {said} and linked {linked}; the label is made the link's")
             return m.group(1) + linked + m.group(3) + linked + m.group(5)
@@ -1435,7 +1453,7 @@ class Pipe:
         meta = __metadata__ or {}
         tbody = meta.get("task_body") or body.get("metadata", {}).get("task_body") or {}
         chat = tbody.get("messages") if isinstance(tbody, dict) else None
-        prompt = self._text_of((body.get("messages") or [{}])[-1].get("content")) if body.get("messages") else ""
+        prompt = self._text_of((body["messages"][-1] or {}).get("content")) if body.get("messages") else ""
         if task in ("follow_up_generation", "follow_ups_generation"):
             answer = self._last_answer(chat) if chat else self._history_answer(prompt)
             cid = str(meta.get("chat_id") or (tbody.get("chat_id") if isinstance(tbody, dict) else "") or "")
@@ -1510,7 +1528,7 @@ class Pipe:
         # 주의(2번 코드에서 확인된 사항): payload에 "model" 필드를 넣으면
         # PAIS가 400 UNEXPECTED_MODEL 오류를 반환하므로 의도적으로 생략한다.
         payload = {
-            "messages": self._shape_history(body.get("messages", [])),
+            "messages": self._shape_history([m for m in body.get("messages") or [] if isinstance(m, dict)]),
             "stream": body.get("stream", self.valves.ENABLE_STREAMING),
         }
         # Open WebUI 의 Advanced Params 를 PAIS 로 넘긴다. 2026-11-04: 모델이 머리줄 한 문장을
@@ -1570,8 +1588,9 @@ class Pipe:
 
             hide = self._hiding(__metadata__)
             known = self._kb_known(body.get("messages"))
+            watch = self._ConnectionWatch(body.get("messages"), self._text_of)
             if payload["stream"]:
-                return self.stream_generator(response, __event_emitter__, hide, known)
+                return self.stream_generator(response, __event_emitter__, hide, known, watch)
             else:
                 try:
                     data = response.json()
@@ -1598,6 +1617,7 @@ class Pipe:
                 if known:
                     fixer = self._CitationFixer(known)
                     shown = fixer.feed(shown) + fixer.flush()
+                shown = watch.feed(shown) + watch.finish()
                 if cut and not listed:
                     shown += self.CUT_LINE
                 return shown + (self.error_line(error) if error else "")
@@ -1630,12 +1650,88 @@ class Pipe:
         return (f"\n\n답을 받지 못했습니다 -- {why}. 도구가 읽은 값은 있었을 수 있지만 화면에 옮겨지지 않았습니다. "
                 "같은 질문을 다시 보내거나, 대상을 하나로 좁혀 다시 물어보세요.")
 
-    def stream_generator(self, response, __event_emitter__=None, hide: Optional[str] = None, known: Optional[set] = None):
+    class _ConnectionWatch:
+        """The words a tool call ends with when the MCP server is not there (httpx's, for a minute of every redeploy), written
+        up by the model as an answer: `esx09 에 "All connection attempts failed" 경보가 발생했습니다`, or alone (#1184, 159 12-23).
+
+        PAIS runs the tools itself and what it sends back, as far as this pipe has ever read it, is the answer's text: which
+        calls were made and how they ended is not seen here, so "every call failed" cannot be asked. Told from the text alone:
+        - the words and nothing else: FAILED is shown in their place -- but not when the question is about a log, an error or
+          a message, or the chat has spoken of the words before: "로그에서 가장 많이 나온 오류 메시지 한 줄만", "그 문구만 다시 적어줘"
+          are rightly answered with them (#1184 QA P2). There they stay, with NOTE under them;
+        - the words inside a short answer that carries no data: it may be true (a log's commonest message), so it is left as
+          it is, with NOTE under it, which holds either way -- and without it to such a question or in such a chat.
+        Anything longer, with a table, a time, a count the question did not give, a log line, or to a question about the words,
+        a log or an error, is not touched. Text is held only while all of it so far is the beginning of those words."""
+
+        WORDS = "all connection attempts failed"
+        FAILED = "MCP 서버에 연결하지 못해 값을 읽지 못했습니다(0건이라는 뜻이 아닙니다). 잠시 뒤 다시 물어 주세요."
+        NOTE = ("\n\n(\"All connection attempts failed\" 는 도구가 서버에 연결하지 못했을 때도 나오는 문구입니다 — 그런 경우라면 값을 읽지 못한 "
+                "것이고 0건이라는 뜻이 아닙니다. 잠시 뒤 다시 물어 주세요.)")
+        SHORT = 400
+        _AROUND = " \t\r\n\"'`*“”‘’()[]>-.!。"
+        _ABOUT = re.compile(r"로그|(?<![a-z])logs?(?![a-z])|오류|에러|error|메시지|문구|이벤트|event|실패|연결|connect|원인|의미|무슨|뭐야|(?<![가-힣])뜻", re.I)
+        _DATA = re.compile(r"^\s*\|.*\||```|~~~|\bKB\s*\d|://|조회한 결과|\d{1,2}:\d\d|\d{4}-\d\d", re.M)
+        # None at all is no data: "현재 경보는 0건입니다. (All connection attempts failed)" is the failure written up as a zero.
+        _COUNT = re.compile(r"(?<![\d.,])(?!0\s*(?:건|개|대|회|번))\d[\d.,]*\s*(?:건|개|대|회|번|%)")
+        # The model, or the server for a product it cannot reach ("ConnectError: …"), has said that it was not read.
+        _SAID = re.compile(r"연결(?:을|이)?\s*(?:하지|되지|할|될|안)|(?:읽|가져오|불러오|조회하)지(?:는|를)?\s*못|connect\s*error|login failed", re.I)
+
+        def __init__(self, messages: list, text_of):
+            said = [(m.get("role"), text_of(m.get("content"))) for m in messages or [] if isinstance(m, dict)]
+            last = next((i for i in range(len(said) - 1, -1, -1) if said[i][0] == "user"), None)
+            self.question = said.pop(last)[1] if last is not None else ""
+            self.off = self.WORDS in self._flat(self.question)
+            # An earlier answer that was the words alone, or that had NOTE put under it, is the same failure and not talk of it:
+            # in the minute the server is away one question follows another in one chat (#1184 QA G-1).
+            self.about = bool(self._ABOUT.search(self.question)) or any(
+                self.WORDS in self._flat(text) and not (role == "assistant" and (self.NOTE.strip() in text or self._alone(text)))
+                for role, text in said if role in ("user", "assistant"))
+            self.held, self.passing, self.seen = "", self.off, ""
+
+        @staticmethod
+        def _flat(text: str) -> str:
+            return " ".join(text.lower().split())
+
+        @classmethod
+        def _alone(cls, text: str) -> bool:
+            return cls._flat(text.strip(cls._AROUND)) == cls.WORDS
+
+        def feed(self, text: str) -> str:
+            if len(self.seen) <= self.SHORT:
+                self.seen += text
+            if self.passing or not (self.held or text.strip()):     # leading blank lines go out as they come
+                return text
+            self.held += text
+            so_far = self._flat(self.held.lstrip(self._AROUND))
+            if self.WORDS.startswith(so_far) or so_far.rstrip(self._AROUND) == self.WORDS:
+                return ""
+            out, self.held, self.passing = self.held, "", True
+            return out
+
+        def finish(self) -> str:
+            """What is still to be shown at the end of the answer."""
+            rest, self.held = self.held, ""
+            if self._alone(rest):
+                logger.warning("pais pipe: the answer was only the tool's connection failure")
+                return rest + self.NOTE if self.about else self.FAILED
+            seen = self.seen
+            if (self.off or self.about or len(seen) > self.SHORT or self.WORDS not in self._flat(seen)
+                    or self._DATA.search(seen) or self._SAID.search(seen)):
+                return rest
+            given = re.sub(r"\s", "", self.question)
+            if any(re.sub(r"\s", "", n) not in given for n in self._COUNT.findall(seen)):
+                return rest
+            logger.warning("pais pipe: a tool's connection failure is in the answer's text")
+            return rest + self.NOTE
+
+    def stream_generator(self, response, __event_emitter__=None, hide: Optional[str] = None, known: Optional[set] = None, watch=None):
         """SSE(data: {...}) 스트림을 파싱해서 delta content만 순차적으로 yield한다.
         공용 persistent client는 여기서 닫지 않고 response만 닫아 커넥션(keep-alive)을
         다음 요청에서도 재사용할 수 있게 한다."""
         filt = self._NextListFilter(self._HEAD, self._ITEM, self._OFFER_HEAD, self._QUOTED_ITEM) if hide else None
         cite = self._CitationFixer(known) if known else None  # after the filter: only what will be seen
+        watch = watch or self._ConnectionWatch([], self._text_of)      # last: what the reader is about to see
         listed = False
         # 159 2026-11-18 23:14: a three-tool answer streamed for 180 s and ended with no text at all,
         # so the chat showed an empty bubble and nothing said why. Count what came, and say so.
@@ -1699,6 +1795,8 @@ class Pipe:
                         content = cite.feed(content)
                     if content:
                         wrote = wrote or bool(content.strip())
+                        content = watch.feed(content)
+                    if content:
                         yield content
 
             if filt is not None:
@@ -1707,6 +1805,8 @@ class Pipe:
                     tail = cite.feed(tail)
                 if tail:
                     wrote = wrote or bool(tail.strip())
+                    tail = watch.feed(tail)
+                if tail:
                     yield tail
                 self._remember(hide, filt.items)
                 listed = bool(filt.items) or filt.state == "list"
@@ -1715,7 +1815,12 @@ class Pipe:
                 tail, cite = cite.flush(), None
                 if tail:
                     wrote = wrote or bool(tail.strip())
+                    tail = watch.feed(tail)
+                if tail:
                     yield tail
+            tail = watch.finish()
+            if tail:
+                yield tail
             if wrote and finish == "length" and not listed:
                 yield self.CUT_LINE
             said = "\n".join(text for word, text in stray if not (word and wrote)).strip()
@@ -1733,7 +1838,7 @@ class Pipe:
 
         except Exception as e:
             logger.error(f"스트리밍 처리 중 오류: {self._safe(e)}")
-            held = cite.flush() if cite is not None else ""
+            held = watch.held + (cite.flush() if cite is not None else "")
             if held:  # the start of a line that was waiting for its end
                 yield held
             yield f"\n\nError during streaming: {self._safe(e)}"

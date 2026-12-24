@@ -2,7 +2,7 @@
 title: PAIS Multi-Agent Pipe (Authentik OAuth2 Password Grant)
 author: open-webui / merged by AI Assistant
 author_url: https://github.com/open-webui
-version: 0.2.4
+version: 0.2.5
 description: >
     VMware Private AI Services(PAIS)의 여러 Agent를 Open WebUI 모델 목록에
     동적으로 노출하고(1번 코드 방식), Authentik의 OAuth2 password grant로
@@ -20,6 +20,8 @@ description: >
     0.2.4: 출처 줄의 라벨에서 자리가 빠지거나 더해진 것(KB 44065 → 440685)도 두 자리 이내면 맞춤, 지금 질문이 "KB N" 으로 말한 번호도 아는 번호로 셈.
     도구가 MCP 서버에 연결하지 못해 답이 "All connection attempts failed" 뿐이면 값을 읽지 못했다는 문장으로 바꾸고, 짧은 답에 그 문구가
     섞였으면 아래에 그 뜻을 한 줄 적음(#1184).
+    0.2.5: 앞 답의 표를 줄일 때 남기는 이름을 표마다 100자까지로 제한 — 앞에서부터 온전한 이름만, 나머지는 "외 N개"(첫 이름은 길어도 남김).
+    긴 쿠버네티스 VM 이름이 둘 든 목록 뒤의 추이가 빈 답이던 것(#1154).
     client_id 와 password 는 저장소에 두지 않는다 -- Open WebUI 의 Valves 에 넣는다.
     코드를 바꿔 저장하면 Valves 가 빈 기본값으로 돌아갈 수 있으니 그때마다 다시 확인한다.
 requirements: httpx
@@ -679,9 +681,31 @@ class Pipe:
         bare = re.sub(r"[\s.,!?~·]+", "", bare).lower()
         return re.sub(r"(?:주세요|줘요|줘|요)$", "", bare)
 
+    # Letters the kept names of one table may take. The count alone was limited: a top five with two Kubernetes VM names of some
+    # sixty letters kept 146, and on 159 the trend asked after it came back empty six times of seven, while up to 117 it never
+    # did in 46 (BRCM-MCP #1154). No valve: a new one can empty the saved ones when the code is replaced.
+    _NAMES_CHARS = 100
+
+    @classmethod
+    def _names_kept(cls, firsts: list) -> str:
+        """The first names whole, from the top, within _NAMES_CHARS; the rest as a count. Never a part of a name: the model
+        would call a tool with it. The first one stays whatever its length -- "그 VM" is most often it. A name is said and counted
+        once (a host's five NICs are five rows of one host), and a row with none in it is not counted."""
+        every = list(dict.fromkeys(f for f in firsts if f))
+        names = every[:8]
+        kept, size = [], 0
+        for name in names:
+            size += len(name) + (2 if kept else 0)
+            if kept and size > cls._NAMES_CHARS:
+                break
+            kept.append(name)
+        if len(kept) < len(names):
+            return ", ".join(kept) + f" 외 {len(every) - len(kept)}개"
+        return ", ".join(kept) + (" …" if len(every) > 8 else "")
+
     @classmethod
     def _compact_tables(cls, text: str, table_mark, keep_header: bool = True) -> str:
-        """Each markdown table becomes one line naming up to eight first-column values. QA on
+        """Each markdown table becomes one line naming up to eight first-column values (_names_kept). QA on
         81b561b: replacing the whole answer lost what "그 호스트 로그 보여줘" points at; the values
         themselves stay out so there is nothing to copy. The header row went too on 11-10
         (keep_header=False from the valve): a nine-column DFW header left in view came back as a
@@ -699,8 +723,7 @@ class Pipe:
                     cells = lines[i].strip().strip("|").split("|")
                     firsts.append(cells[0].strip() if cells else "")
                     i += 1
-                shown = ", ".join(f for f in firsts[:8] if f) + (" …" if len(firsts) > 8 else "")
-                out.append(cls._TABLE_ROWS.format(n=len(firsts), names=shown or "-"))
+                out.append(cls._TABLE_ROWS.format(n=len(firsts), names=cls._names_kept(firsts) or "-"))
                 continue
             out.append(lines[i])
             i += 1
